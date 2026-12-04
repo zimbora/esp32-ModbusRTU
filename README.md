@@ -74,7 +74,7 @@ free(data);
 * @param address
 * @param len - number of coils (15) or registers (16) to be written
 * @param data - byte count followed by payload; receives the four-byte address and quantity acknowledgement on success
-* @param size - capacity of data in bytes, including byte count and payload; returns acknowledgement length on success
+* @param size - capacity of data in bytes, at least four and large enough for byte count and payload; returns acknowledgement length on success
 * @return error - 0 in case of no error
 
 ```

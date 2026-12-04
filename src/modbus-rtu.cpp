@@ -149,6 +149,8 @@ uint8_t ModbusRTU::rs485_write(uint8_t unit_id, uint8_t fc, uint16_t address, ui
 	  #endif
 		return ERROR_MODBUS_ENC; // invalid frame
 	}
+	if (*size < 4)
+		return ERROR_MODBUS_NES;
 
   uint16_t buffer_size = *size;
   uint8_t frame[MAX_BUFFER_SIZE];
@@ -165,33 +167,39 @@ uint8_t ModbusRTU::rs485_write(uint8_t unit_id, uint8_t fc, uint16_t address, ui
   #endif
 	#ifndef UNITTEST
   rs485comm.write(frame,payload_size);
-	*size = rs485comm.read(frame,sizeof(frame));
+	uint16_t response_size = rs485comm.read(frame,sizeof(frame));
 	#else
+	uint16_t response_size = 0;
 	if(len_response <= sizeof(frame)){
 		memcpy(frame,response,len_response);
-		*size = len_response;
-	} else *size = 0;
+		response_size = len_response;
+	}
 	#endif
   #ifdef DEBUG_LOG
-  log_hex("<<",frame,*size);
+  log_hex("<<",frame,response_size);
   #endif
-  if(*size == 0)
+  if(response_size == 0)
     return ERROR_MODBUS_GW_NO_RSP; // GW target device failed to respond
 
-  if(ModbusRTU::valid(frame,*size)){
+  if(ModbusRTU::valid(frame,response_size)){
     modbus_rtu rtu;
     #ifdef HIGH_DEBUG_LOG
     log("response valid");
     #endif
-    if(ModbusRTU::decode(frame,*size,&rtu)){
+    if(ModbusRTU::decode(frame,response_size,&rtu)){
       #ifdef HIGH_DEBUG_LOG
       log("rtu.slave_id: ",rtu.slave_id);
       log("rtu.fc: ",rtu.fc);
       log("rtu.len: ",rtu.len);
       #endif
+      if (rtu.slave_id != unit_id || (rtu.fc != fc && rtu.fc != (fc | 0x80)))
+        return ERROR_MODBUS_RFNV;
       if(rtu.fc >= 0x80)
         return rtu.len;
       else{
+        if (frame[2] != (uint8_t)(address >> 8) || frame[3] != (uint8_t)address ||
+            frame[4] != (uint8_t)(len >> 8) || frame[5] != (uint8_t)len)
+          return ERROR_MODBUS_RFNV;
         if(rtu.len <= buffer_size){
           memcpy(&data[0],&rtu.data[0],rtu.len);
           #ifdef HIGH_DEBUG_LOG

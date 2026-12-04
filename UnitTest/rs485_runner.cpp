@@ -45,6 +45,11 @@ int main() {
   assert(serial.written[2] == 0x12 && serial.written[3] == 0x34);
   assert(serial.written[4] == 1 && serial.written[5] == 2);
 
+  uint8_t short_write[] = {2, 0, 1};
+  size = sizeof(short_write);
+  assert(ModbusRTU::rs485_write(1, 16, 0, 1, short_write, &size) == ERROR_MODBUS_NES);
+  assert(size == sizeof(short_write) && serial.written.size() == 8);
+
   serial.incoming.clear();
   serial.next = 0;
   assert(comm.read(bytes, sizeof(bytes)) == 0);

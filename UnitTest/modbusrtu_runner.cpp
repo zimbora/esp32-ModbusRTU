@@ -255,7 +255,17 @@ bool modbusrtu_test10(){
   if (memcmp(payload, response + 2, 4)) return false;
   uint8_t short_payload[] = {4, 0};
   size = sizeof(short_payload);
-  return modbusrtu.rs485_write(1, 16, 0, 2, short_payload, &size) == ERROR_MODBUS_ENC;
+  if (modbusrtu.rs485_write(1, 16, 0, 2, short_payload, &size) != ERROR_MODBUS_ENC) return false;
+  uint8_t one_register[] = {2, 0, 1};
+  size = sizeof(one_register);
+  if (modbusrtu.rs485_write(1, 16, 0, 1, one_register, &size) != ERROR_MODBUS_NES ||
+      size != sizeof(one_register)) return false;
+  uint8_t wrong_response[] = {1, 16, 0x12, 0x35, 0, 2};
+  uint8_t retry_payload[] = {4, 0, 1, 0, 2};
+  size = sizeof(retry_payload);
+  if (!modbusrtu.rs485_set_response(wrong_response, sizeof(wrong_response))) return false;
+  return modbusrtu.rs485_write(1, 16, 0x1234, 2, retry_payload, &size) == ERROR_MODBUS_RFNV &&
+         size == sizeof(retry_payload);
 }
 
 typedef bool (*func_test_type)(void);

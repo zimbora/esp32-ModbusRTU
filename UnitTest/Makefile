@@ -18,16 +18,20 @@ init:
 cp_mobusrtu:
 	cp ../src/modbus-rtu.h ./tmp/
 	cp ../src/modbus-rtu.cpp ./tmp/
+	cp ../src/rs485.h ./tmp/
+	cp ../src/rs485.cpp ./tmp/
 
 make_alarm:
 	@echo "Compiling.."
 	clang++ $(CXXFLAGS) -DUNITTEST -DALARMTEST $(MACROS) modbusrtu_runner.cpp ./tmp/Arduino.cpp ./tmp/modbus-rtu.cpp
+	clang++ $(CXXFLAGS) rs485_runner.cpp ./tmp/Arduino.cpp ./tmp/rs485.cpp ./tmp/modbus-rtu.cpp -o rs485.out
 
 run:
 	@echo "Running test.."
 	./a.out
+	./rs485.out
 
 clean:
 	@echo "Cleaning up"
-	rm -r ./tmp
-	rm *.out
+	rm -rf ./tmp
+	rm -f *.out

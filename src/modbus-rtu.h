@@ -9,10 +9,6 @@
 #include <iostream>
 #endif
 
-#define WARNING_LOG
-#define DEBUG_LOG
-//#define HIGH_DEBUG_LOG
-
 #define ERROR_MODBUS_ENC 				03 // error encoding modbus
 #define ERROR_MODBUS_GW_NO_RSP 	11 // Gateway Target Device Failed to Respond
 #define ERROR_MODBUS_NES 				12 // not enough space to store response
@@ -48,10 +44,11 @@ public:
 private:
 	static bool encode(uint8_t slave_id, uint8_t fc, uint16_t address, uint16_t len, uint8_t* data, uint8_t *frame, uint16_t* size);
 	static uint16_t encode(uint8_t *message, uint16_t message_size, uint8_t *response);
+#if defined(WARNING_LOG) || defined(DEBUG_LOG) || defined(HIGH_DEBUG_LOG)
 	template<typename T1>
 	static void log(String text,T1 value){
-		Serial.print("rs485 - ");
-		Serial.print(value);
+		Serial.print("rs485 - "+text);
+		Serial.println(value);
 	}
 	static void log(String text){
 		Serial.println("rs485 - "+text);
@@ -63,6 +60,7 @@ private:
 		}
 		Serial.println();
 	}
+#endif
 };
 
 #endif

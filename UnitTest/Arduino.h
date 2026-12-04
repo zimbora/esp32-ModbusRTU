@@ -11,6 +11,34 @@
 #include <chrono>
 #include <thread>
 #include <ctime>
+#include <vector>
+#include <cstring>
+
+#define SERIAL_8N1 0
+#define OUTPUT 1
+#define LOW 0
+#define HIGH 1
+
+uint32_t millis();
+
+class HardwareSerial {
+public:
+    struct IncomingByte { uint32_t at; uint8_t value; };
+    std::vector<IncomingByte> incoming;
+    std::vector<uint8_t> written;
+    size_t next = 0;
+    void begin(uint32_t, uint32_t, int, int) {}
+    void flush() {}
+    size_t write(const uint8_t* data, size_t len) {
+        written.insert(written.end(), data, data + len);
+        return len;
+    }
+    int available() { return next < incoming.size() && (int32_t)(millis() - incoming[next].at) >= 0; }
+    int read() { return available() ? incoming[next++].value : -1; }
+};
+
+inline void pinMode(int, int) {}
+inline void digitalWrite(int, int) {}
 
 #define JsonObject nlohmann::json
 #define JsonArray nlohmann::json::array

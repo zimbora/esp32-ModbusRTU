@@ -37,33 +37,9 @@ void RS485Comm::begin(int8_t mode_, uint32_t baudrate_, uint32_t config_, uint8_
   baudrate = baudrate_;
   config = config_;
 
-  DBGINI(&Serial);
-  DBGSTA
-  DBGLEV(Debug);
-
-	if(mode == 0){
-		DBGLOG(Info,"settings: rs485 disabled");
-	}else if(mode == 1){
-		DBGLOG(Info,"settings: rs485 configured as master");
-	}else if(mode == 2){
-		DBGLOG(Info,"settings: rs485 configured as slave");
-  }else{
-    DBGLOG(Error,"settings: rs485 mode not available");
-  }
-
 	if (mode != 1 && mode != 2) return;
 
-
-	DBGLOG(Info,"rs485: prepare to init");
-	DBGLOG(Info,"active: "+String(mode));
-	DBGLOG(Info,"retries: "+String(retries));
-	DBGLOG(Info,"baudrate: "+String(baudrate));
-	DBGLOG(Info,"parity: "+String(config));
-	DBGLOG(Info,"SERIAL_8N1: "+String(SERIAL_8N1));
-
 	rs485->begin(baudrate,config,RX_GPIO,TX_GPIO);
-
-	DBGLOG(Info,"rs485: init");
 
 	//pinMode(HARDWARE_RS485_PIN, OUTPUT);
 	//digitalWrite(HARDWARE_RS485_PIN, RTS_LOGIC ? 0 : 1);
@@ -78,38 +54,17 @@ void RS485Comm::change_config(int8_t mode_, uint32_t baudrate_, uint32_t config_
   baudrate = baudrate_;
   config = config_;
 
-	if(mode == 0){
-		DBGLOG(Info,"settings: rs485 disabled");
-	}else if(mode == 1){
-		DBGLOG(Info,"settings: rs485 configured as master");
-	}else if(mode == 2){
-		DBGLOG(Info,"settings: rs485 configured as slave");
-  }else{
-    DBGLOG(Error,"settings: rs485 mode not available");
-  }
-
 	if (mode != 1 && mode != 2) return;
 
-
-	DBGLOG(Info,"rs485: prepare to init");
-	DBGLOG(Info,"active: "+String(mode));
-	DBGLOG(Info,"retries: "+String(retries));
-	DBGLOG(Info,"baudrate: "+String(baudrate));
-	DBGLOG(Info,"parity: "+String(config));
-
 	rs485->begin(baudrate,config,RX_GPIO,TX_GPIO);
-
-	DBGLOG(Info,"rs485: init");
 }
 
-void RS485Comm::write(uint8_t data[], uint8_t len) {
+void RS485Comm::write(uint8_t data[], uint16_t len) {
 	if (!mode) return;
 
 	digitalWrite(RTS_GPIO, RTS_LOGIC ? HIGH : LOW);
 
 	delay(1);
-
-	Serial.flush();
 
 	rs485->flush();
 	rs485->write(data, len);
@@ -118,51 +73,42 @@ void RS485Comm::write(uint8_t data[], uint8_t len) {
 	delay(1);
 	digitalWrite(RTS_GPIO, RTS_LOGIC ? LOW : HIGH);
 
-  String data_str = " >> ";
-  uint8_t i = 0;
-  while(i<len){
-    char buffer[4];
-    sprintf(buffer,"%x ",data[i++]);
-    data_str += buffer;
-  }
-	DBGLOG(Debug,data_str);
-  /*
-  uint32_t timeout = millis()+2000;
-  while(timeout > millis()){
-    Serial.printf("%x ",read_byte());
-  }
-  */
-
 }
 
 // works as slave and master for now
-uint8_t RS485Comm::read(uint8_t data[], uint8_t len) {
+uint16_t RS485Comm::read(uint8_t data[], uint16_t len) {
 	if (!mode) return 0;
 
-  uint8_t tries = 0;
+  const uint32_t first_byte_timeout = 15UL * HARDWARE_RS485_READ_WAIT;
+  const uint32_t frame_gap = baudrate > 19200 ? 2 :
+      (baudrate ? (38500UL + baudrate - 1) / baudrate : 2);
+  uint32_t last_byte = millis();
+  uint32_t overflow_start = 0;
+  uint16_t count = 0;
+  bool received = false;
+  bool overflow = false;
 
-  while(tries < 15){
-
-    delay(HARDWARE_RS485_READ_WAIT);
-
-    if(rs485->available()){
-
-      uint8_t i = 0;
-      String data_str = " << ";
-      while(rs485->available()){
-        data[i] = rs485->read();
-        char buffer[4];
-        sprintf(buffer,"%x ",data[i++]);
-        data_str += buffer;
+  while (true) {
+    while (rs485->available()) {
+      int value = rs485->read();
+      if (value < 0) break;
+      last_byte = millis();
+      received = true;
+      if (count < len) {
+        data[count++] = (uint8_t)value;
+      } else if (!overflow) {
+        overflow = true;
+        overflow_start = last_byte;
       }
-      DBGLOG(Debug,data_str);
-      return i;
+      if (overflow && (uint32_t)(millis() - overflow_start) >= first_byte_timeout)
+        return 0;
     }
-    tries++;
+    if ((uint32_t)(millis() - last_byte) >= (received ? frame_gap : first_byte_timeout))
+      return overflow ? 0 : count;
+    if (overflow && (uint32_t)(millis() - overflow_start) >= first_byte_timeout)
+      return 0;
+    delay(1);
   }
-  DBGLOG(Debug,"rs485 no data available");
-
-  return 0;
 
 }
 
@@ -193,9 +139,10 @@ int RS485Comm::read_byte() {
 	uint8_t tries = retries;
 
 	while (!rs485->available()) {
+		if (tries == 0) return -1;
 		delay(HARDWARE_RS485_READ_WAIT);
 
-		if (--tries == 0) return -1;
+		--tries;
 	}
 
 	return rs485->read();

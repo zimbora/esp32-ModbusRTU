@@ -46,6 +46,7 @@ void loop() {
     }
 
     memset(data,0,32);
+    size = 32;
     Serial.println();
     Serial.println("Writing rs485..");
     data[0] = 0x04;

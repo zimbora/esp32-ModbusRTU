@@ -1,12 +1,10 @@
 #include "modbus-rtu.h"
 
-#define MAX_VALUE_LEN 8 // maximum payload data that can be received and stored through modbusrtu
-
 #ifndef UNITTEST
 RS485Comm rs485comm;
 #endif
 
-#define MAX_BUFFER_SIZE 255
+#define MAX_BUFFER_SIZE 256
 
 String error_msg = "";
 
@@ -29,19 +27,17 @@ void ModbusRTU::change_config(int8_t mode_, uint32_t baudrate_, uint32_t config_
 }
 
 #ifdef UNITTEST
-char response[256];
-uint8_t len_response = 0;
+uint8_t response[MAX_BUFFER_SIZE];
+uint16_t len_response = 0;
 bool ModbusRTU::rs485_set_response(uint8_t* data, uint16_t size){
-	if(size > 255)
+	if(size > MAX_BUFFER_SIZE - 2)
 		return false;
 
 	uint16_t crc_ = crc(data,size);
-  data[size+1] = crc_>>8;
-  data[size] = (uint8_t)crc_;
-
 	len_response = size+2;
-	memset(response,0,256);
-	memcpy(response,data,len_response);
+	memcpy(response,data,size);
+	response[size] = (uint8_t)crc_;
+	response[size+1] = crc_>>8;
 	return true;
 }
 #endif
@@ -49,12 +45,14 @@ bool ModbusRTU::rs485_set_response(uint8_t* data, uint16_t size){
 uint8_t ModbusRTU::rs485_read(uint8_t unit_id, uint8_t fc, uint16_t address, uint16_t len, uint8_t* data, uint16_t* size){
 
 	uint16_t buffer_size = *size;
+	uint8_t frame[MAX_BUFFER_SIZE];
+	uint16_t frame_size = sizeof(frame);
 
-  if(!ModbusRTU::encode(unit_id,fc,address,len,(uint8_t*)nullptr,data, size)){
+  if(fc < 1 || fc > 4 || !ModbusRTU::encode(unit_id,fc,address,len,(uint8_t*)nullptr,frame, &frame_size)){
 		#ifndef UNITTEST
 		#ifdef WARNING_LOG
     Serial.println("Failed enconding modbus..");
-		#endif WARNING_LOG
+		#endif
 		#else
 		std::cout << "Failed enconding modbus.." << std::endl;
 		#endif
@@ -62,22 +60,20 @@ uint8_t ModbusRTU::rs485_read(uint8_t unit_id, uint8_t fc, uint16_t address, uin
   }
 
   #ifdef DEBUG_LOG
-	log_hex(">>",data,*size);
+	log_hex(">>",frame,frame_size);
   #endif
 	#ifndef UNITTEST
-  rs485comm.write(data,*size);
-	*size = buffer_size;
-  len = rs485comm.read(data,*size);
+  rs485comm.write(frame,frame_size);
+  len = rs485comm.read(frame,sizeof(frame));
 	#else
 		// fill buffer
-		memset(data,0,buffer_size);
-		if(len_response <= buffer_size){
+		if(len_response <= sizeof(frame)){
 			len = len_response;
-			memcpy(data,response,len_response);
+			memcpy(frame,response,len_response);
 		}else len = 0;
 	#endif
   #ifdef DEBUG_LOG
-	log_hex("<<",data,len);
+	log_hex("<<",frame,len);
   #endif
   if(len == 0){
 		#ifndef UNITTEST
@@ -90,12 +86,12 @@ uint8_t ModbusRTU::rs485_read(uint8_t unit_id, uint8_t fc, uint16_t address, uin
     return ERROR_MODBUS_GW_NO_RSP; // GW target device failed to respond
   }
 
-  if(ModbusRTU::valid(data,len)){
+  if(ModbusRTU::valid(frame,len)){
     modbus_rtu rtu;
     #ifdef HIGH_DEBUG_LOG
     log("response valid");
     #endif
-    if(ModbusRTU::decode(data,len,&rtu)){
+    if(ModbusRTU::decode(frame,len,&rtu)){
       #ifdef HIGH_DEBUG_LOG
       log("rtu.slave_id: ",rtu.slave_id);
       log("rtu.fc: ",rtu.fc);
@@ -104,8 +100,8 @@ uint8_t ModbusRTU::rs485_read(uint8_t unit_id, uint8_t fc, uint16_t address, uin
       if(rtu.fc >= 0x80)
         return rtu.len;
       else{
-        if(rtu.len <= MAX_VALUE_LEN){
-          memcpy(&data[0],&rtu.data[0],rtu.len);
+        if(rtu.len <= buffer_size){
+          if (rtu.len) memcpy(data,rtu.data,rtu.len);
           #ifdef HIGH_DEBUG_LOG
           log_hex("data: ",data,rtu.len);
           #endif
@@ -136,7 +132,7 @@ uint8_t ModbusRTU::rs485_read(uint8_t unit_id, uint8_t fc, uint16_t address, uin
 
 uint8_t ModbusRTU::rs485_write(uint8_t unit_id, uint8_t fc, uint16_t address, uint16_t len, uint8_t* data, uint16_t* size){
 
-  if(*size < 2){
+  if(*size < 1){
 		#ifdef WARNING_LOG
 	  log("no payload");
 	  #endif
@@ -144,15 +140,19 @@ uint8_t ModbusRTU::rs485_write(uint8_t unit_id, uint8_t fc, uint16_t address, ui
 	}
 
   uint16_t payload_size = data[0];
-  if(len*2 != payload_size){
+  if((fc != 15 && fc != 16) ||
+     (fc == 16 && (uint32_t)len * 2 != payload_size) ||
+     (fc == 15 && ((uint32_t)len + 7) / 8 != payload_size) ||
+     *size < payload_size + 1 || payload_size + 9 > MAX_BUFFER_SIZE){
 		#ifdef WARNING_LOG
 	  log("invalid frame");
 	  #endif
 		return ERROR_MODBUS_ENC; // invalid frame
 	}
 
-  payload_size += 9;
-  uint8_t frame[payload_size];
+  uint16_t buffer_size = *size;
+  uint8_t frame[MAX_BUFFER_SIZE];
+  payload_size = sizeof(frame);
   if(!ModbusRTU::encode(unit_id,fc,address,len,data,frame, &payload_size)){
 		#ifdef WARNING_LOG
 	  log("error decoding");
@@ -165,14 +165,12 @@ uint8_t ModbusRTU::rs485_write(uint8_t unit_id, uint8_t fc, uint16_t address, ui
   #endif
 	#ifndef UNITTEST
   rs485comm.write(frame,payload_size);
-	memset(frame,0,*size);
-	*size = rs485comm.read(frame,payload_size);
+	*size = rs485comm.read(frame,sizeof(frame));
 	#else
-	memset(frame,0,payload_size);
-	if(len_response <= payload_size){
+	if(len_response <= sizeof(frame)){
 		memcpy(frame,response,len_response);
 		*size = len_response;
-	}
+	} else *size = 0;
 	#endif
   #ifdef DEBUG_LOG
   log_hex("<<",frame,*size);
@@ -185,7 +183,7 @@ uint8_t ModbusRTU::rs485_write(uint8_t unit_id, uint8_t fc, uint16_t address, ui
     #ifdef HIGH_DEBUG_LOG
     log("response valid");
     #endif
-    if(ModbusRTU::decode(frame,payload_size,&rtu)){
+    if(ModbusRTU::decode(frame,*size,&rtu)){
       #ifdef HIGH_DEBUG_LOG
       log("rtu.slave_id: ",rtu.slave_id);
       log("rtu.fc: ",rtu.fc);
@@ -194,7 +192,7 @@ uint8_t ModbusRTU::rs485_write(uint8_t unit_id, uint8_t fc, uint16_t address, ui
       if(rtu.fc >= 0x80)
         return rtu.len;
       else{
-        if(rtu.len <= MAX_VALUE_LEN){
+        if(rtu.len <= buffer_size){
           memcpy(&data[0],&rtu.data[0],rtu.len);
           #ifdef HIGH_DEBUG_LOG
           log_hex("data: ",data,rtu.len);
@@ -224,12 +222,20 @@ bool ModbusRTU::valid(uint8_t *data, uint16_t len) {
 
 bool ModbusRTU::decode(uint8_t *data, uint16_t len, modbus_rtu* rtu) {
 
+	if (len < 5) return false;
 	rtu->slave_id = data[0];
-		rtu->fc = data[1];
+	rtu->fc = data[1];
 	rtu->len = data[2];
-	if(rtu->fc > 0x80)
+	if(rtu->fc >= 0x80)
+		return len == 5;
+	if (rtu->fc == 15 || rtu->fc == 16) {
+		if (len != 8) return false;
+		rtu->len = 4;
+		rtu->data = &data[2];
+		rtu->crc = data[6] | (data[7] << 8);
 		return true;
-	if(rtu->len > (len-5)){
+	}
+	if(rtu->len != len-5){
 		error_msg = "[decode] - not enough space to store frame";
 	  return false;
 	}
@@ -242,7 +248,7 @@ bool ModbusRTU::decode(uint8_t *data, uint16_t len, modbus_rtu* rtu) {
 
 bool ModbusRTU::encode(uint8_t slave_id, uint8_t fc, uint16_t address, uint16_t len, uint8_t* data, uint8_t *response, uint16_t* size) {
 
-	if(*size < 6){
+	if(*size < 8){
 		error_msg = "[encode] - passed frame is too short";
 		return false;
 	}
@@ -250,15 +256,16 @@ bool ModbusRTU::encode(uint8_t slave_id, uint8_t fc, uint16_t address, uint16_t 
 	memset(&response[0],0,*size);
 	response[0] = slave_id;
 	response[1] = fc;
-	response[2] = address<<8;
+	response[2] = address>>8;
 	response[3] = address;
-	response[4] = len<<8;
+	response[4] = len>>8;
 	response[5] = len;
 
 	uint16_t message_size = 6;
 	if(fc == 15 || fc == 16){
+		if (!data) return false;
 		message_size += 1+data[0];
-		if(*size < message_size){
+		if(*size < message_size + 2){
 			error_msg = "[encode] - not enough space to store frame";
 			return false;
 		}

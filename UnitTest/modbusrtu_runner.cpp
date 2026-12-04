@@ -15,7 +15,10 @@ uint8_t test[] = {
   true, // test4 - testing read
   true, // test5 - testing read
   true, // test6 - testing read
-  true  // test7 - testing write
+  true, // test7 - testing write
+  true, // test8 - large read and bounded output
+  true, // test9 - encoding and decoding boundaries
+  true  // test10 - write acknowledgement
 };
 
 #define String std::string
@@ -49,7 +52,7 @@ uint8_t test_read(uint8_t unit_id,uint8_t fc,uint16_t address,uint8_t len, uint8
     modbusrtu.rs485_set_response(response,size);
 
     uint16_t max_size = 50;
-    uint8_t data[max_size];
+    uint8_t data[50];
     uint8_t error = modbusrtu.rs485_read(unit_id,fc,address,len,data,&max_size);
     if(error){
       printf("error: %d \n",error);
@@ -65,7 +68,7 @@ uint8_t test_write(uint8_t unit_id,uint8_t fc,uint16_t address,uint8_t len, uint
       return 255;
     }
 
-    uint16_t max_size = size+2;
+    uint16_t max_size = payload[0]+1;
     uint8_t error = modbusrtu.rs485_write(unit_id,fc,address,len,payload,&max_size);
     if(error){
       printf("error: %d \n",error);
@@ -216,6 +219,45 @@ bool modbusrtu_test7(){
 
 }
 
+bool modbusrtu_test8(){
+  uint8_t response[253] = {1, 3, 250};
+  for (int i = 0; i < 250; ++i) response[3+i] = i;
+  if (!modbusrtu.rs485_set_response(response, sizeof(response))) return false;
+  uint8_t data[252] = {};
+  data[251] = 0xA5;
+  uint16_t size = 250;
+  if (modbusrtu.rs485_read(1, 3, 0, 125, data, &size) || size != 250) return false;
+  for (int i = 0; i < 250; ++i) if (data[i] != (uint8_t)i) return false;
+  if (data[251] != 0xA5) return false;
+  size = 249;
+  data[249] = 0xA5;
+  return modbusrtu.rs485_read(1, 3, 0, 125, data, &size) == ERROR_MODBUS_NES &&
+         data[249] == 0xA5;
+}
+
+bool modbusrtu_test9(){
+  uint8_t data[8] = {};
+  uint16_t size = sizeof(data);
+  if (modbusrtu.rs485_read(1, 16, 22, 2, data, &size) != ERROR_MODBUS_ENC) return false;
+  modbus_rtu rtu;
+  uint8_t short_frame[] = {1, 3, 0, 0};
+  uint8_t trailing[] = {1, 3, 0, 0, 0, 0};
+  return !modbusrtu.decode(short_frame, sizeof(short_frame), &rtu) &&
+         !modbusrtu.decode(trailing, sizeof(trailing), &rtu);
+}
+
+bool modbusrtu_test10(){
+  uint8_t response[] = {1, 16, 0x12, 0x34, 0, 2};
+  uint8_t payload[] = {4, 0, 1, 0, 2};
+  uint16_t size = sizeof(payload);
+  if (!modbusrtu.rs485_set_response(response, sizeof(response))) return false;
+  if (modbusrtu.rs485_write(1, 16, 0x1234, 2, payload, &size) || size != 4) return false;
+  if (memcmp(payload, response + 2, 4)) return false;
+  uint8_t short_payload[] = {4, 0};
+  size = sizeof(short_payload);
+  return modbusrtu.rs485_write(1, 16, 0, 2, short_payload, &size) == ERROR_MODBUS_ENC;
+}
+
 typedef bool (*func_test_type)(void);
 func_test_type call_test[] = {
   &modbusrtu_test1,
@@ -224,7 +266,10 @@ func_test_type call_test[] = {
   &modbusrtu_test4,
   &modbusrtu_test5,
   &modbusrtu_test6,
-  &modbusrtu_test7
+  &modbusrtu_test7,
+  &modbusrtu_test8,
+  &modbusrtu_test9,
+  &modbusrtu_test10
 };
 
 int main() {
@@ -236,13 +281,17 @@ int main() {
     print_colour_text("Hello Unit Test!","blue");
     try{
       uint8_t i = 0;
+      bool failed = false;
       while(i<sizeof(test)){
         if(test[i]){
           if(call_test[i]())
             print_colour_text(" Test "+std::to_string(i+1)+" has passed","green");
-          else
+          else {
             print_colour_text(" Test "+std::to_string(i+1)+" has failed","red");
+            failed = true;
+          }
         }
+        if (failed) return 1;
         i++;
       }
     }catch(std::invalid_argument& e){
